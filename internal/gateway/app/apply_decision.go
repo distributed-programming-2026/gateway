@@ -16,6 +16,9 @@ func applyDecision(x *exchange, phase string, response *http.Response, body []by
 		current = response.Header
 	}
 	applyHeaders(current, result.HeaderMutation)
+	if response == nil && result.HeaderMutation != nil {
+		req.Header.Set(RequestIDHeader, x.id)
+	}
 	if result.RequestMutation != nil {
 		m := result.RequestMutation
 		if m.Method != nil {

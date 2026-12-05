@@ -1,22 +1,23 @@
 package app
 
 import (
-	"fmt"
+	"crypto/rand"
 	"net/http"
-	"sync/atomic"
+	"strings"
 
 	pb "github.com/distributed-programming-2026/gateway/api/client/interceptorgrpc"
 	"github.com/distributed-programming-2026/gateway/internal/gateway/config"
 )
 
+const RequestIDHeader = "X-Request-ID"
+
 type Proxy interface {
 	Forward(http.ResponseWriter, *http.Request, *config.Route, func(*http.Response) error, func(error))
 }
 type Gateway struct {
-	conf     *config.Config
-	clients  map[string]Interceptor
-	proxy    Proxy
-	sequence atomic.Uint64
+	conf    *config.Config
+	clients map[string]Interceptor
+	proxy   Proxy
 }
 
 func New(conf *config.Config, clients map[string]Interceptor, proxy Proxy) *Gateway {
@@ -28,17 +29,25 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, original *http.Request) {
 	// The server fills this map when the original body reaches EOF.
 	// Preserve it through proxy request cloning for streaming uploads.
 	req.Trailer = original.Trailer
-	x := &exchange{request: req, id: fmt.Sprintf("gw-%d", g.sequence.Add(1)), failed: map[string]bool{}}
-	if err := g.selectRoute(x); err != nil {
+	requestID := strings.Trim(req.Header.Get(RequestIDHeader), " \t")
+	if requestID == "" {
+		requestID = rand.Text()
+	}
+	x := &exchange{request: req, id: requestID, failed: map[string]bool{}}
+	err := g.selectRoute(x)
+	if err == nil {
+		for _, h := range g.conf.Gateway.InternalHeaders.Headers {
+			req.Header.Del(h)
+		}
+	}
+	req.Header.Set(RequestIDHeader, requestID)
+	if err != nil {
 		if x.route == nil {
 			http.NotFound(w, req)
 		} else {
 			g.local(w, x, err)
 		}
 		return
-	}
-	for _, h := range g.conf.Gateway.InternalHeaders.Headers {
-		req.Header.Del(h)
 	}
 	if x.route.BasicAuth != nil && !authorized(req, x.route.BasicAuth) {
 		response := localResponse(req, 401, "Unauthorized")

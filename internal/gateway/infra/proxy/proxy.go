@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"time"
 
+	"github.com/distributed-programming-2026/gateway/internal/gateway/app"
 	"github.com/distributed-programming-2026/gateway/internal/gateway/config"
 	"golang.org/x/net/http2"
 )
@@ -62,6 +63,10 @@ func (p *Proxy) Forward(w http.ResponseWriter, req *http.Request, route *config.
 				r.Out.Host = route.URL.Host
 			}
 			r.SetXForwarded()
+			// Restore the request ID after the reverse proxy strips hop-by-hop headers.
+			if id := r.In.Header.Get(app.RequestIDHeader); id != "" {
+				r.Out.Header.Set(app.RequestIDHeader, id)
+			}
 		},
 		Transport:      &idleTransport{base: responseTransport{base: transport}, idle: config.Value(route.IdleTimeout, p.idle)},
 		ModifyResponse: func(response *http.Response) error { response.Request = incoming; return modify(response) },
